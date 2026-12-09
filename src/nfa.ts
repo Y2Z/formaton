@@ -18,10 +18,14 @@ export interface Nfa {
   states: NfaState[];
   start: number;
   accept: number;
-  /** Can reach acceptance while still allowed to consume characters. */
-  liveN: Uint8Array;
-  /** Can reach acceptance using only epsilon moves (after a `$`). */
-  liveE: Uint8Array;
+  /** Can reach acceptance from position 0 while still allowed to consume characters. */
+  liveN0: Uint8Array;
+  /** Can reach acceptance after position 0 while still allowed to consume characters. */
+  liveN1: Uint8Array;
+  /** Can reach acceptance from position 0 using only epsilon moves (after a `$`). */
+  liveE0: Uint8Array;
+  /** Can reach acceptance after position 0 using only epsilon moves (after a `$`). */
+  liveE1: Uint8Array;
 }
 
 export const MAX_STATES = 200_000;
@@ -108,37 +112,56 @@ export function buildNfa(ast: Node): Nfa {
     states,
     start: f.s,
     accept: f.e,
-    liveN: new Uint8Array(states.length),
-    liveE: new Uint8Array(states.length),
+    liveN0: new Uint8Array(states.length),
+    liveN1: new Uint8Array(states.length),
+    liveE0: new Uint8Array(states.length),
+    liveE1: new Uint8Array(states.length),
   };
   computeLiveness(nfa);
   return nfa;
 }
 
-/** Marks states from which acceptance is reachable (two regions, see Nfa). */
+/**
+ * Marks states from which acceptance is reachable, split by both `$` (normal vs
+ * epsilon-only) and `^` (at position 0 where `bol` edges may be crossed vs
+ * after position 0 where they may not).
+ */
 function computeLiveness(nfa: Nfa): void {
-  const { states, accept, liveN, liveE } = nfa;
+  const { states, accept, liveN0, liveN1, liveE0, liveE1 } = nfa;
   const n = states.length;
 
-  // Reverse adjacency, split by edge kind.
-  const revEpsAll: number[][] = Array.from({ length: n }, () => []); // eps, bol, eol
-  const revN: number[][] = Array.from({ length: n }, () => []); // eps, bol, chars
+  const revEps: number[][] = Array.from({ length: n }, () => []); // eps
+  const revEpsBol: number[][] = Array.from({ length: n }, () => []); // eps, bol
+  const revE0: number[][] = Array.from({ length: n }, () => []); // eps, bol, eol
+  const revE1: number[][] = Array.from({ length: n }, () => []); // eps, eol
+  const revN1: number[][] = Array.from({ length: n }, () => []); // eps, chars
   states.forEach((st, i) => {
     for (const t of st.eps) {
-      revEpsAll[t].push(i);
-      revN[t].push(i);
+      revEps[t].push(i);
+      revEpsBol[t].push(i);
+      revE0[t].push(i);
+      revE1[t].push(i);
+      revN1[t].push(i);
     }
     for (const t of st.bol) {
-      revEpsAll[t].push(i);
-      revN[t].push(i);
+      revEpsBol[t].push(i);
+      revE0[t].push(i);
     }
-    for (const t of st.eol) revEpsAll[t].push(i);
-    for (const { to } of st.chars) revN[to].push(i);
+    for (const t of st.eol) {
+      revE0[t].push(i);
+      revE1[t].push(i);
+    }
+    for (const { to } of st.chars) revN1[to].push(i);
   });
 
   const flood = (mark: Uint8Array, seeds: number[], rev: number[][]) => {
-    const stack = [...seeds];
-    for (const s of seeds) mark[s] = 1;
+    const stack: number[] = [];
+    for (const s of seeds) {
+      if (!mark[s]) {
+        mark[s] = 1;
+        stack.push(s);
+      }
+    }
     while (stack.length) {
       const x = stack.pop()!;
       for (const p of rev[x]) {
@@ -150,11 +173,18 @@ function computeLiveness(nfa: Nfa): void {
     }
   };
 
-  flood(liveE, [accept], revEpsAll);
+  flood(liveE0, [accept], revE0);
+  flood(liveE1, [accept], revE1);
 
-  const seedsN = [accept];
+  const seedsN1 = [accept];
   states.forEach((st, i) => {
-    if (st.eol.some((t) => liveE[t])) seedsN.push(i);
+    if (st.eol.some((t) => liveE1[t])) seedsN1.push(i);
   });
-  flood(liveN, seedsN, revN);
+  flood(liveN1, seedsN1, revN1);
+
+  const seedsN0 = [accept];
+  states.forEach((st, i) => {
+    if (st.eol.some((t) => liveE0[t]) || st.chars.some((e) => liveN1[e.to])) seedsN0.push(i);
+  });
+  flood(liveN0, seedsN0, revEpsBol);
 }
