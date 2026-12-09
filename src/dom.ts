@@ -971,9 +971,9 @@ export function attach(el: FieldElement, passed: AttachOptions = {}): Binding {
       // "22:2" minus the first "2" is "22:".
       result += vx.forced(result);
       // The caret stays where the deletion happened (Delete never moves it),
-      // without drifting backwards into an active prefix.
+      // without drifting backwards into an active prefix on Backspace.
       caret = Math.min(head.length, result.length);
-      if (pfx && result.startsWith(pfx) && head.length < pfx.length && vx.unformat(head) === '') {
+      if (!/Forward/.test(inputType) && pfx && result.startsWith(pfx) && head.length < pfx.length && vx.unformat(head) === '') {
         caret = pfx.length;
       }
     } else {

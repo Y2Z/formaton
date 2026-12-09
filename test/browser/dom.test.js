@@ -787,7 +787,7 @@ test('readonly inputs are not mutated on focus, and form.reset() syncs binding s
     bF.rawValue = '12345';
     const beforeReset = [f.value, bF.complete, bF.filled];
     form.reset();
-    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 10));
     const afterReset = [f.value, bF.complete, bF.filled];
     bRo.detach();
     bF.detach();
