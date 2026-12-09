@@ -3,151 +3,811 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>formaton demo</title>
+<title>formaton — Smart form input formatting from HTML pattern</title>
 <style>
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
-  /* Fields on the left, events on the right; stacked on narrow screens. */
-  .layout { display: grid; gap: 2rem; }
-  .events h2 { font-size: 1rem; margin: 0 0 .5rem; display: flex; justify-content: space-between; align-items: center; }
-  .events button { font: inherit; font-size: 13px; padding: .1rem .6rem; }
-  @media (min-width: 60rem) {
-    body { max-width: 76rem; }
-    .layout { grid-template-columns: minmax(0, 36rem) minmax(0, 1fr); align-items: start; }
-    .events { position: sticky; top: 1rem; }
-    .events pre { height: calc(100vh - 5rem); margin: 0; }
+  :root {
+    --bg: #fafafa;
+    --surface: #ffffff;
+    --surface-2: #f3f4f6;
+    --border: #d4d4d8;
+    --border-subtle: #e4e4e7;
+    --text: #18181b;
+    --muted: #71717a;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --ok: #15803d;
+    --ok-bg: #f0fdf4;
+    --err: #dc2626;
+    --err-bg: #fef2f2;
+    --warn: #b45309;
+    --warn-bg: #fffbeb;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    --radius: 8px;
   }
-  label { display: grid; grid-template-columns: 13rem 1fr; gap: 1rem; align-items: center; margin: .5rem 0; }
-  label .name { line-height: 1.25; }
-  label small { display: block; color: #777; font-size: 12px; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
-  fieldset { border: 0; border-top: 1px solid #ddd; margin: 1.25rem 0 0; padding: .5rem 0 0; }
-  legend { font-weight: 600; padding-right: .5rem; }
-  input { font: inherit; font-family: ui-monospace, Menlo, Consolas, monospace; padding: .35rem .5rem; border: 1px solid #999; border-radius: 4px; width: 100%; min-width: 0; box-sizing: border-box; }
-  @media (max-width: 30rem) { label { grid-template-columns: 1fr; gap: .2rem; } }
-  input.reject { animation: shake .3s; border-color: #c00; }
-  input.ok { border-color: #080; background: #f3fff3; }
-  input.invalid { border-color: #c00; background: #fff5f5; }
-  @keyframes shake { 25% { translate: -3px } 75% { translate: 3px } }
-  pre { background: #f4f4f4; padding: .75rem; min-height: 6rem; max-height: 50vh; font-size: 13px; overflow: auto; margin: 0; white-space: pre-wrap; }
-  @media (min-width: 60rem) { pre { max-height: none; } }
-  code { font-size: 13px; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #09090b;
+      --surface: #18181b;
+      --surface-2: #27272a;
+      --border: #3f3f46;
+      --border-subtle: #27272a;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --accent: #60a5fa;
+      --accent-soft: #172554;
+      --ok: #4ade80;
+      --ok-bg: #052e16;
+      --err: #f87171;
+      --err-bg: #450a0a;
+      --warn: #fbbf24;
+      --warn-bg: #451a03;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #09090b;
+    --surface: #18181b;
+    --surface-2: #27272a;
+    --border: #3f3f46;
+    --border-subtle: #27272a;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --accent: #60a5fa;
+    --accent-soft: #172554;
+    --ok: #4ade80;
+    --ok-bg: #052e16;
+    --err: #f87171;
+    --err-bg: #450a0a;
+    --warn: #fbbf24;
+    --warn-bg: #451a03;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  }
+  * { box-sizing: border-box; }
+  body {
+    font: 15px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 82rem;
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 4rem;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* Header */
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  header h1 {
+    font-size: 1.85rem;
+    letter-spacing: -0.03em;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+  }
+  header .tagline {
+    margin: .3rem 0 0;
+    color: var(--muted);
+    max-width: 44rem;
+  }
+  .header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    padding: .35rem .7rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+    cursor: pointer;
+    box-shadow: var(--shadow);
+  }
+  .pill:hover { border-color: var(--accent); text-decoration: none; }
+  .pill code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
+
+  /* Interactive Playground */
+  .playground {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem 1.25rem;
+    margin-bottom: 1.25rem;
+    box-shadow: var(--shadow);
+  }
+  .playground-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: .5rem;
+    margin-bottom: .75rem;
+  }
+  .playground-head h2 { font-size: 1rem; margin: 0; }
+  .presets { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .chip {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 999px;
+    padding: .15rem .55rem;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+  .playground-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    gap: .75rem;
+    align-items: start;
+  }
+  .pg-field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: .25rem; }
+  .pg-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem 1rem;
+    margin-top: .65rem;
+    font-size: 12.5px;
+    color: var(--muted);
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+  }
+  .pg-meta strong { color: var(--text); font-weight: 600; }
+  .pg-error { color: var(--err); font-size: 13px; margin-top: .4rem; }
+
+  /* Options toolbar */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .6rem 1.1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: .6rem 1rem;
+    margin-bottom: 1.5rem;
+    font-size: 13.5px;
+    box-shadow: var(--shadow);
+  }
+  .toolbar label {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    cursor: pointer;
+    user-select: none;
+  }
+  .toolbar select {
+    font: inherit;
+    font-size: 13px;
+    padding: .15rem .4rem;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  /* Main layout */
+  .layout { display: grid; gap: 1.75rem; }
+  @media (min-width: 64rem) {
+    .layout { grid-template-columns: minmax(0, 44rem) minmax(0, 1fr); align-items: start; }
+    .events { position: sticky; top: 1rem; }
+    .events-list { height: calc(100vh - 5.5rem); max-height: none; }
+  }
+
+  fieldset {
+    border: 0;
+    border-top: 1px solid var(--border-subtle);
+    margin: 1.4rem 0 0;
+    padding: .75rem 0 0;
+  }
+  fieldset:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+  legend { font-weight: 650; font-size: .95rem; padding-right: .6rem; color: var(--text); }
+  .field-row {
+    display: grid;
+    grid-template-columns: 14rem 1fr;
+    gap: .75rem 1rem;
+    align-items: center;
+    margin: .6rem 0;
+  }
+  @media (max-width: 36rem) {
+    .field-row { grid-template-columns: 1fr; gap: .25rem; }
+  }
+  .field-row .name { line-height: 1.3; font-size: 14.5px; }
+  .hint-row { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .15rem; }
+  .try-btn {
+    border: 0;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    padding: .1rem .4rem;
+    border-radius: 4px;
+    cursor: pointer;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .try-btn:hover { background: var(--accent-soft); color: var(--accent); }
+  .pat-code {
+    display: none;
+    grid-column: 1 / -1;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--muted);
+    background: var(--surface-2);
+    padding: .2rem .5rem;
+    border-radius: 4px;
+    overflow-x: auto;
+  }
+  body.show-patterns .pat-code { display: block; }
+
+  input[type="text"], input:not([type]), input[type="email"], input[type="number"],
+  input[type="date"], input[type="time"], input[type="month"], input[type="week"] {
+    font: inherit;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 14px;
+    padding: .45rem .65rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    width: 100%;
+    min-width: 0;
+    background: var(--surface);
+    color: var(--text);
+    transition: border-color .12s, background-color .12s, box-shadow .12s;
+  }
+  input.mono-sm { font-size: 12.5px; }
+  input:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  input.reject { animation: shake .28s; border-color: var(--err) !important; }
+  input.ok { border-color: var(--ok); background: var(--ok-bg); }
+  input.invalid { border-color: var(--err); background: var(--err-bg); }
+  @keyframes shake {
+    25% { translate: -3px; }
+    75% { translate: 3px; }
+  }
+
+  .form-footer {
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    gap: .5rem;
+  }
+  button.btn {
+    font: inherit;
+    font-size: 13.5px;
+    padding: .4rem .85rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+  }
+  button.btn:hover { border-color: var(--accent); }
+
+  /* Events panel */
+  .events {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: .85rem 1rem;
+    box-shadow: var(--shadow);
+  }
+  .events h2 {
+    font-size: .95rem;
+    margin: 0 0 .6rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .events-list {
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    min-height: 10rem;
+    max-height: 50vh;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: .3rem;
+  }
+  .ev-row {
+    display: flex;
+    align-items: baseline;
+    gap: .5rem;
+    padding: .25rem .45rem;
+    border-radius: 5px;
+    background: var(--surface-2);
+    line-height: 1.35;
+    word-break: break-word;
+  }
+  .ev-badge {
+    flex: 0 0 auto;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: .05rem .35rem;
+    border-radius: 4px;
+  }
+  .ev-filled { background: var(--ok-bg); color: var(--ok); }
+  .ev-complete { background: var(--accent-soft); color: var(--accent); }
+  .ev-reject { background: var(--err-bg); color: var(--err); }
+  .ev-field { font-weight: 600; color: var(--text); flex: 0 0 auto; }
+  .ev-detail { color: var(--muted); min-width: 0; }
+  .ev-empty { color: var(--muted); font-style: italic; padding: .5rem 0; }
 </style>
 </head>
 <body>
-<h1>formaton</h1>
-<p>Every field below is plain HTML with a <code>pattern</code> attribute (or a type).
-Fields turn green once valid, and move focus on by themselves once nothing more can be typed. Under each name is something to type:
-digits only, lowercase, without separators, to see what formaton adds and fixes.</p>
+<header>
+  <div>
+    <h1>formaton</h1>
+    <p class="tagline">Smart typing assistance, live ghost masks, forgiving paste, and placeholders derived straight from standard HTML <code>pattern</code> attributes — zero dependencies.</p>
+  </div>
+  <div class="header-actions">
+    <button type="button" class="pill" id="copy-install" title="Copy install command"><code>npm i formaton</code></button>
+    <a class="pill" href="https://github.com/Y2Z/formaton" target="_blank" rel="noopener">GitHub</a>
+    <a class="pill" href="https://github.com/Y2Z/formaton/blob/master/docs/Architecture.md" target="_blank" rel="noopener">Architecture</a>
+    <button type="button" class="pill" id="theme-toggle" title="Toggle dark/light theme">Theme</button>
+  </div>
+</header>
+
+<section class="playground" aria-label="Interactive pattern playground">
+  <div class="playground-head">
+    <h2>Try any regex pattern</h2>
+    <div class="presets" id="presets"></div>
+  </div>
+  <div class="playground-grid">
+    <div class="pg-field">
+      <label for="pg-pattern">HTML <code>pattern</code> attribute</label>
+      <input id="pg-pattern" type="text" value="\+1 \([2-9]\d{2}\) \d{3}-\d{4}" spellcheck="false" autocomplete="off">
+    </div>
+    <div class="pg-field">
+      <label for="pg-input">Live assisted field</label>
+      <input id="pg-input" type="text" autocomplete="off">
+    </div>
+  </div>
+  <div class="pg-error" id="pg-error" hidden></div>
+  <div class="pg-meta" id="pg-meta"></div>
+</section>
+
+<div class="toolbar" role="region" aria-label="Demo options">
+  <label><input type="checkbox" id="opt-ghost" checked> Ghost mask</label>
+  <label><input type="checkbox" id="opt-advance" checked> Auto-advance</label>
+  <label><input type="checkbox" id="opt-animate" checked> Animate</label>
+  <label><input type="checkbox" id="opt-prefix" checked> Prefix on focus</label>
+  <label>Edit mode
+    <select id="opt-edit">
+      <option value="auto" selected>auto</option>
+      <option value="shift">shift</option>
+      <option value="overwrite">overwrite</option>
+      <option value="truncate">truncate</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="opt-patterns"> Show HTML <code>pattern</code></label>
+</div>
+
 <main class="layout">
-<form onsubmit="return false">
+<form id="demo-form" onsubmit="return false">
   <fieldset>
     <legend>Contact</legend>
-    <label><span class="name">US phone<small>try 2125551234</small></span><input pattern="\+1 \([2-9]\d{2}\) \d{3}-\d{4}" inputmode="tel"></label>
-    <label><span class="name">International phone (E.164)<small>try 442071838750</small></span><input pattern="\+[1-9]\d{6,14}" inputmode="tel"></label>
-    <label><span class="name">Email<small>try me@example.com</small></span><input type="email"></label>
-    <label><span class="name">Username<small>try Jane_Doe</small></span><input pattern="[a-z][a-z0-9_]{2,15}"></label>
+    <label class="field-row">
+      <span class="name">US phone<span class="hint-row"><button type="button" class="try-btn" data-try="2125551234">type 2125551234</button><button type="button" class="try-btn" data-paste="212-555-1234">paste 212-555-1234</button></span></span>
+      <input pattern="\+1 \([2-9]\d{2}\) \d{3}-\d{4}">
+    </label>
+    <label class="field-row">
+      <span class="name">International phone (E.164)<span class="hint-row"><button type="button" class="try-btn" data-try="442071838750">type 442071838750</button><button type="button" class="try-btn" data-paste="+44 20 7183 8750">paste +44 20…</button></span></span>
+      <input pattern="\+[1-9]\d{6,14}">
+    </label>
+    <label class="field-row">
+      <span class="name">Email<span class="hint-row"><button type="button" class="try-btn" data-try="me@example.com">type me@example.com</button></span></span>
+      <input type="email">
+    </label>
+    <label class="field-row">
+      <span class="name">Username<span class="hint-row"><button type="button" class="try-btn" data-try="Jane_Doe">type Jane_Doe</button></span></span>
+      <input pattern="[a-z][a-z0-9_]{2,15}">
+    </label>
   </fieldset>
+
   <fieldset>
     <legend>Address</legend>
-    <label><span class="name">ZIP / ZIP+4<small>try 123456789</small></span><input pattern="\d{5}(-\d{4})?" inputmode="numeric"></label>
-    <label><span class="name">Canadian postal code<small>try k1a0b1</small></span><input pattern="[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] \d[ABCEGHJ-NPRSTV-Z]\d"></label>
-    <label><span class="name">UK postcode<small>try sw1a1aa</small></span><input pattern="[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}"></label>
+    <label class="field-row">
+      <span class="name">ZIP / ZIP+4<span class="hint-row"><button type="button" class="try-btn" data-try="123456789">type 123456789</button></span></span>
+      <input pattern="\d{5}(-\d{4})?">
+    </label>
+    <label class="field-row">
+      <span class="name">Canadian postal code<span class="hint-row"><button type="button" class="try-btn" data-try="k1a0b1">type k1a0b1</button></span></span>
+      <input pattern="[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] \d[ABCEGHJ-NPRSTV-Z]\d">
+    </label>
+    <label class="field-row">
+      <span class="name">UK postcode<span class="hint-row"><button type="button" class="try-btn" data-try="sw1a1aa">type sw1a1aa</button><button type="button" class="try-btn" data-try="m11aa">type m11aa</button></span></span>
+      <input pattern="[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}">
+    </label>
   </fieldset>
+
   <fieldset>
     <legend>Payment</legend>
-    <label><span class="name">Card (Visa, Mastercard, Amex)<small>try 378282246310005</small></span><input pattern="4\d{3}( \d{4}){3}|5[1-5]\d{2}( \d{4}){3}|3[47]\d{2} \d{6} \d{5}" inputmode="numeric"></label>
-    <label><span class="name">Expiry MM/YY<small>try 1229</small></span><input pattern="(0[1-9]|1[0-2])\/\d{2}" inputmode="numeric"></label>
-    <label><span class="name">CVV<small>try 123</small></span><input pattern="\d{3,4}" inputmode="numeric"></label>
-    <label><span class="name">IBAN (Germany)<small>try 89370400440532013000</small></span><input pattern="DE\d{2} \d{4} \d{4} \d{4} \d{4} \d{2}"></label>
-    <label><span class="name">Amount<small>try 1234.50</small></span><input pattern="\d{1,7}(\.\d{2})?" inputmode="decimal"></label>
+    <label class="field-row">
+      <span class="name">Card (Visa, MC, Amex)<span class="hint-row"><button type="button" class="try-btn" data-try="378282246310005">type Amex</button><button type="button" class="try-btn" data-paste="4111-1111-1111-1111">paste dashed Visa</button></span></span>
+      <input pattern="4\d{3}( \d{4}){3}|(?:5[1-5]\d{2}|222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)( \d{4}){3}|3[47]\d{2} \d{6} \d{5}">
+    </label>
+    <label class="field-row">
+      <span class="name">Expiry MM/YY<span class="hint-row"><button type="button" class="try-btn" data-try="1229">type 1229</button></span></span>
+      <input pattern="(0[1-9]|1[0-2])\/\d{2}">
+    </label>
+    <label class="field-row">
+      <span class="name">CVV<span class="hint-row"><button type="button" class="try-btn" data-try="123">type 123</button></span></span>
+      <input pattern="\d{3,4}">
+    </label>
+    <label class="field-row">
+      <span class="name">IBAN (Germany)<span class="hint-row"><button type="button" class="try-btn" data-try="89370400440532013000">type 8937…</button></span></span>
+      <input pattern="DE\d{2} \d{4} \d{4} \d{4} \d{4} \d{2}">
+    </label>
+    <label class="field-row">
+      <span class="name">Amount<span class="hint-row"><button type="button" class="try-btn" data-try="1234.50">type 1234.50</button></span></span>
+      <input pattern="\d{1,7}(\.\d{2})?">
+    </label>
   </fieldset>
+
   <fieldset>
     <legend>Dates and times</legend>
-    <label><span class="name">Date, ISO<small>try 20241231</small></span><input pattern="[12]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])" inputmode="numeric"></label>
-    <label><span class="name">Date, DD/MM/YYYY<small>try 31122024</small></span><input pattern="(0[1-9]|[12]\d|3[01])\/(0[1-9]|1[0-2])\/(19|20)\d{2}" inputmode="numeric"></label>
-    <label><span class="name">Time, 24h<small>try 2359</small></span><input pattern="([01]\d|2[0-3]):[0-5]\d" inputmode="numeric"></label>
-    <label><span class="name">Time, 12h<small>try 930pm</small></span><input pattern="(0?[1-9]|1[0-2]):[0-5]\d ?[AP]M"></label>
-    <label><span class="name">Month, written<small>try September 1999</small></span><input pattern="(January|February|March|April|May|June|July|August|September|October|November|December) (19|20)\d{2}"></label>
-    <label><span class="name">Date (native)</span><input type="date" min="1900-01-01" max="2099-12-31"></label>
-    <label><span class="name">Time (native)</span><input type="time"></label>
-    <label><span class="name">Month (native)</span><input type="month"></label>
-    <label><span class="name">Week (native)</span><input type="week"></label>
+    <label class="field-row">
+      <span class="name">Date, ISO<span class="hint-row"><button type="button" class="try-btn" data-try="20241231">type 20241231</button><button type="button" class="try-btn" data-paste="2024/12/31">paste 2024/12/31</button></span></span>
+      <input pattern="[12]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])">
+    </label>
+    <label class="field-row">
+      <span class="name">Date, DD/MM/YYYY<span class="hint-row"><button type="button" class="try-btn" data-try="31122024">type 31122024</button></span></span>
+      <input pattern="(0[1-9]|[12]\d|3[01])\/(0[1-9]|1[0-2])\/(19|20)\d{2}">
+    </label>
+    <label class="field-row">
+      <span class="name">Time, 24h<span class="hint-row"><button type="button" class="try-btn" data-try="2359">type 2359</button></span></span>
+      <input pattern="([01]\d|2[0-3]):[0-5]\d">
+    </label>
+    <label class="field-row">
+      <span class="name">Time, 12h<span class="hint-row"><button type="button" class="try-btn" data-try="930pm">type 930pm</button><button type="button" class="try-btn" data-try="130pm">type 130pm</button></span></span>
+      <input pattern="(0?[1-9]|1[0-2]):[0-5]\d ?[AP]M">
+    </label>
+    <label class="field-row">
+      <span class="name">Month, written<span class="hint-row"><button type="button" class="try-btn" data-try="September 1999">type September 1999</button></span></span>
+      <input pattern="(January|February|March|April|May|June|July|August|September|October|November|December) (19|20)\d{2}">
+    </label>
+    <label class="field-row"><span class="name">Date (native)</span><input type="date" min="1900-01-01" max="2099-12-31"></label>
+    <label class="field-row"><span class="name">Time (native)</span><input type="time"></label>
+    <label class="field-row"><span class="name">Month (native)</span><input type="month"></label>
+    <label class="field-row"><span class="name">Week (native)</span><input type="week"></label>
   </fieldset>
+
   <fieldset>
     <legend>Codes and IDs</legend>
-    <label><span class="name">Product key<small>try abcde12345fghij67890klmno</small></span><input pattern="[A-Z0-9]{5}(-[A-Z0-9]{5}){4}"></label>
-    <label><span class="name">US SSN<small>try 123456789</small></span><input pattern="\d{3}-\d{2}-\d{4}" inputmode="numeric"></label>
-    <label><span class="name">VIN<small>try 1hgcm82633a004352</small></span><input pattern="[A-HJ-NPR-Z0-9]{17}"></label>
-    <label><span class="name">Hex color<small>try FF8800</small></span><input pattern="#[0-9a-f]{6}"></label>
+    <label class="field-row">
+      <span class="name">Product key<span class="hint-row"><button type="button" class="try-btn" data-try="abcde12345fghij67890klmno">type abcde12345…</button></span></span>
+      <input pattern="[A-Z0-9]{5}(-[A-Z0-9]{5}){4}">
+    </label>
+    <label class="field-row">
+      <span class="name">US SSN<span class="hint-row"><button type="button" class="try-btn" data-try="123456789">type 123456789</button></span></span>
+      <input pattern="\d{3}-\d{2}-\d{4}">
+    </label>
+    <label class="field-row">
+      <span class="name">VIN<span class="hint-row"><button type="button" class="try-btn" data-try="1hgcm82633a004352">type 1hgcm826…</button></span></span>
+      <input pattern="[A-HJ-NPR-Z0-9]{17}">
+    </label>
+    <label class="field-row">
+      <span class="name">Hex color<span class="hint-row"><button type="button" class="try-btn" data-try="FF8800">type FF8800</button></span></span>
+      <input pattern="#[0-9a-f]{6}">
+    </label>
   </fieldset>
+
   <fieldset>
     <legend>Network</legend>
-    <label><span class="name">IPv4 address<small>try 192.168.0.1</small></span><input pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)" inputmode="decimal"></label>
-    <label><span class="name">MAC address<small>try 001a2b3c4d5e</small></span><input pattern="[0-9A-F]{2}(:[0-9A-F]{2}){5}"></label>
+    <label class="field-row">
+      <span class="name">IPv4 address<span class="hint-row"><button type="button" class="try-btn" data-try="192.168.0.1">type 192.168.0.1</button><button type="button" class="try-btn" data-try="256">type 256</button></span></span>
+      <input pattern="((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)">
+    </label>
+    <label class="field-row">
+      <span class="name">MAC address<span class="hint-row"><button type="button" class="try-btn" data-try="001a2b3c4d5e">type 001a2b3c4d5e</button><button type="button" class="try-btn" data-paste="00-1a-2b-3c-4d-5e">paste dashed</button></span></span>
+      <input pattern="[0-9A-F]{2}(:[0-9A-F]{2}){5}">
+    </label>
   </fieldset>
+
   <fieldset>
-    <legend>Crypto <small style="font-weight:normal;color:#777">(usually pasted, so no prefix on focus: <code>data-formaton-prefix="false"</code>)</small></legend>
-    <label><span class="name">Ethereum address<small>try de0b295669a9fd93d5f28d9ec85e40f4cb697bae</small></span><input pattern="0x[0-9a-fA-F]{40}" data-formaton-prefix="false"></label>
-    <label><span class="name">Bitcoin address (bech32)<small>try qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq</small></span><input pattern="bc1[ac-hj-np-z02-9]{11,71}" data-formaton-prefix="false"></label>
+    <legend>Crypto <small style="font-weight:normal;color:var(--muted)">(no prefix on focus: <code>data-formaton-prefix="false"</code>)</small></legend>
+    <label class="field-row">
+      <span class="name">Ethereum address<span class="hint-row"><button type="button" class="try-btn" data-paste="  0xDE0B295669A9FD93D5F28D9EC85E40F4CB697BAE  ">paste with spaces</button></span></span>
+      <input class="mono-sm" pattern="0x[0-9a-fA-F]{40}" data-formaton-prefix="false">
+    </label>
+    <label class="field-row">
+      <span class="name">Bitcoin (bech32)<span class="hint-row"><button type="button" class="try-btn" data-paste="qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq">paste bech32</button></span></span>
+      <input class="mono-sm" pattern="bc1[ac-hj-np-z02-9]{11,71}" data-formaton-prefix="false">
+    </label>
   </fieldset>
+
   <fieldset>
     <legend>Numbers</legend>
-    <label><span class="name">Month 1–12<small>try 12</small></span><input type="number" min="1" max="12"></label>
-    <label><span class="name">Age 18–120<small>try 25</small></span><input type="number" min="18" max="120"></label>
-    <label><span class="name">Percent 0–100<small>try 100</small></span><input type="number" min="0" max="100"></label>
+    <label class="field-row">
+      <span class="name">Month 1–12<span class="hint-row"><button type="button" class="try-btn" data-try="12">type 12</button></span></span>
+      <input type="number" min="1" max="12">
+    </label>
+    <label class="field-row">
+      <span class="name">Age 18–120<span class="hint-row"><button type="button" class="try-btn" data-try="25">type 25</button></span></span>
+      <input type="number" min="18" max="120">
+    </label>
+    <label class="field-row">
+      <span class="name">Percent 0–100<span class="hint-row"><button type="button" class="try-btn" data-try="100">type 100</button></span></span>
+      <input type="number" min="0" max="100">
+    </label>
+    <label class="field-row">
+      <span class="name">Temp −40–50 °C<span class="hint-row"><button type="button" class="try-btn" data-try="-15">type -15</button></span></span>
+      <input type="number" min="-40" max="50">
+    </label>
   </fieldset>
+
   <fieldset>
     <legend>No pattern</legend>
-    <label><span class="name">Anything</span><input></label>
+    <label class="field-row"><span class="name">Anything</span><input></label>
   </fieldset>
+
+  <div class="form-footer">
+    <button type="reset" class="btn">Reset form</button>
+  </div>
 </form>
-<section class="events">
-  <h2>Events <button type="button" id="clear">Clear</button></h2>
-  <pre id="log"></pre>
+
+<section class="events" aria-label="Live event log">
+  <h2>Events <button type="button" class="btn" id="clear">Clear</button></h2>
+  <div class="events-list" id="log"><div class="ev-empty">Type or click any "type / paste" chip to see live events…</div></div>
 </section>
 </main>
+
 <script type="module">
-  import { attachAll } from '../dist/index.js';
+  import { attach, attachAll, compile } from '../dist/index.js';
+
+  const form = document.getElementById('demo-form');
   const logEl = document.getElementById('log');
-  document.getElementById('clear').addEventListener('click', () => (logEl.textContent = ''));
-  // Newest first; each line names its field.
-  const name = (b) => b.element.closest('label')?.querySelector('.name')?.firstChild.textContent.trim() ?? b.element.id;
-  const log = (b, line) => (logEl.textContent = `${name(b).padEnd(30)} ${line}\n` + logEl.textContent);
-  const bindings = attachAll(document, {
-    autoAdvance: true,
-    onComplete(value, b) {
-      // Valid, but more may follow (ZIP+4, a 4-digit CVV): green, no jump.
-      if (b.formaton?.allowedNext(value)?.isEmpty === false) log(b, `complete ${JSON.stringify(value)}  (may grow)`);
-    },
-    onFilled(value, b) {
-      log(b, `filled   ${JSON.stringify(value)}  raw ${JSON.stringify(b.rawValue)}`);
-    },
-    onReject(text, b) {
-      // Restart the shake if it is already running.
-      b.element.classList.remove('reject');
-      void b.element.offsetWidth;
-      b.element.classList.add('reject');
-      log(b, `rejected ${JSON.stringify(text)}`);
-    },
+  let activeBindings = [];
+
+  // ---- Header utilities -----------------------------------------------------
+  document.getElementById('copy-install').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    try {
+      await navigator.clipboard.writeText('npm install formaton');
+      btn.innerHTML = '<code>Copied!</code>';
+      setTimeout(() => (btn.innerHTML = '<code>npm i formaton</code>'), 1200);
+    } catch {
+      // clipboard unavailable
+    }
   });
-  for (const b of bindings) {
-    // The red border lasts as long as the shake.
-    b.element.addEventListener('animationend', () => b.element.classList.remove('reject'));
-    // Green while the value is valid and complete. formaton's own listener runs
-    // first, so b.complete is current. Focus moves on only once b.filled.
-    const update = () => b.element.classList.toggle('ok', b.complete);
-    b.element.addEventListener('input', update);
-    b.element.addEventListener('blur', update);
-    // Red once you leave a field the browser considers invalid: half-typed
-    // values, or an impossible date such as 00/00/0000 (the browser keeps
-    // its value empty and sets validity.badInput).
-    const el = b.element;
-    el.addEventListener('blur', () =>
-      el.classList.toggle('invalid', !el.validity.valid && (el.value !== '' || el.validity.badInput)),
-    );
-    el.addEventListener('input', () => {
-      if (el.validity.valid) el.classList.remove('invalid');
+  document.getElementById('theme-toggle').addEventListener('click', () => {
+    const root = document.documentElement;
+    const isDark =
+      root.dataset.theme === 'dark' ||
+      (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+    root.dataset.theme = isDark ? 'light' : 'dark';
+  });
+
+  // ---- Render HTML pattern badges -------------------------------------------
+  for (const row of form.querySelectorAll('.field-row')) {
+    const input = row.querySelector('input');
+    const pat = input.getAttribute('pattern');
+    const desc = pat
+      ? `<input pattern="${pat}">`
+      : `<input type="${input.getAttribute('type') || 'text'}"${input.min ? ` min="${input.min}"` : ''}${input.max ? ` max="${input.max}"` : ''}>`;
+    const code = document.createElement('code');
+    code.className = 'pat-code';
+    code.textContent = desc;
+    row.appendChild(code);
+  }
+  document.getElementById('opt-patterns').addEventListener('change', (ev) => {
+    document.body.classList.toggle('show-patterns', ev.target.checked);
+  });
+
+  // ---- Event log ------------------------------------------------------------
+  const fieldName = (b) => b.element.closest('.field-row')?.querySelector('.name')?.firstChild?.textContent?.trim() ?? b.element.id;
+  const clearLog = () => {
+    logEl.innerHTML = '<div class="ev-empty">Type or click any "type / paste" chip to see live events…</div>';
+  };
+  document.getElementById('clear').addEventListener('click', clearLog);
+  const addLog = (kind, b, detail) => {
+    const empty = logEl.querySelector('.ev-empty');
+    if (empty) empty.remove();
+    const row = document.createElement('div');
+    row.className = 'ev-row';
+    const badge = document.createElement('span');
+    badge.className = `ev-badge ev-${kind}`;
+    badge.textContent = kind;
+    const name = document.createElement('span');
+    name.className = 'ev-field';
+    name.textContent = fieldName(b);
+    const det = document.createElement('span');
+    det.className = 'ev-detail';
+    det.textContent = detail;
+    row.append(badge, name, det);
+    logEl.prepend(row);
+    while (logEl.children.length > 80) logEl.lastElementChild.remove();
+  };
+
+  // ---- Interactive Playground -----------------------------------------------
+  const PG_PRESETS = [
+    ['US Phone', String.raw`\+1 \([2-9]\d{2}\) \d{3}-\d{4}`],
+    ['Credit Card', String.raw`4\d{3}( \d{4}){3}|3[47]\d{2} \d{6} \d{5}`],
+    ['ISO Date', String.raw`[12]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])`],
+    ['License Plate', String.raw`[A-Z]{3}-\d{4}`],
+    ['OTP Code', String.raw`\d{3}-\d{3}`],
+    ['UK Postcode', String.raw`[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}`],
+    ['Hex Color', String.raw`#[0-9a-f]{6}`],
+  ];
+  const pgPat = document.getElementById('pg-pattern');
+  const pgInput = document.getElementById('pg-input');
+  const pgErr = document.getElementById('pg-error');
+  const pgMeta = document.getElementById('pg-meta');
+  const presetsEl = document.getElementById('presets');
+  let pgBinding = null;
+
+  const updatePgMeta = () => {
+    if (!pgBinding?.formaton) {
+      pgMeta.textContent = '';
+      return;
+    }
+    const f = pgBinding.formaton;
+    const min = f.minLength();
+    const max = f.maxLength();
+    const len = min === max ? String(min) : `${min}–${max === Infinity ? '∞' : max}`;
+    const m = f.mask(pgInput.value) ?? '—';
+    pgMeta.innerHTML =
+      `<span>mask: <strong>${m.replace(/</g, '&lt;')}</strong></span>` +
+      `<span>length: <strong>${len}</strong></span>` +
+      `<span>rawValue: <strong>${JSON.stringify(pgBinding.rawValue)}</strong></span>` +
+      `<span>state: <strong>${pgBinding.filled ? 'filled' : pgBinding.complete ? 'complete' : 'typing'}</strong></span>`;
+    pgInput.classList.toggle('ok', pgBinding.complete);
+  };
+
+  const rebuildPlayground = () => {
+    pgBinding?.detach();
+    pgBinding = null;
+    pgInput.value = '';
+    pgInput.removeAttribute('placeholder');
+    pgInput.classList.remove('ok', 'invalid', 'reject');
+    pgErr.hidden = true;
+    try {
+      compile(pgPat.value);
+    } catch (e) {
+      pgErr.hidden = false;
+      pgErr.textContent = e.message;
+      pgMeta.textContent = '';
+      return;
+    }
+    pgBinding = attach(pgInput, {
+      pattern: pgPat.value,
+      ghostMask: document.getElementById('opt-ghost').checked,
+      animate: document.getElementById('opt-animate').checked,
+      prefix: document.getElementById('opt-prefix').checked,
+      editMode: document.getElementById('opt-edit').value,
+      onChange: updatePgMeta,
+      onReject() {
+        pgInput.classList.remove('reject');
+        void pgInput.offsetWidth;
+        pgInput.classList.add('reject');
+      },
+    });
+    updatePgMeta();
+  };
+
+  for (const [label, pat] of PG_PRESETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip';
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      pgPat.value = pat;
+      rebuildPlayground();
+      pgInput.focus();
+    });
+    presetsEl.appendChild(btn);
+  }
+  pgPat.addEventListener('input', rebuildPlayground);
+  pgInput.addEventListener('animationend', () => pgInput.classList.remove('reject'));
+
+  // ---- Main demo bindings ---------------------------------------------------
+  const attachDemo = () => {
+    for (const b of activeBindings) b.detach();
+    const opts = {
+      ghostMask: document.getElementById('opt-ghost').checked,
+      autoAdvance: document.getElementById('opt-advance').checked,
+      animate: document.getElementById('opt-animate').checked,
+      prefix: document.getElementById('opt-prefix').checked,
+      editMode: document.getElementById('opt-edit').value,
+      onChange(_val, b) {
+        b.element.classList.toggle('ok', b.complete);
+        if (b.element.validity.valid) b.element.classList.remove('invalid');
+      },
+      onComplete(value, b) {
+        if (b.formaton?.allowedNext(value)?.isEmpty === false) {
+          addLog('complete', b, `${JSON.stringify(value)} (may grow)`);
+        }
+      },
+      onFilled(value, b) {
+        addLog('filled', b, `${JSON.stringify(value)}  raw ${JSON.stringify(b.rawValue)}`);
+      },
+      onReject(text, b) {
+        b.element.classList.remove('reject');
+        void b.element.offsetWidth;
+        b.element.classList.add('reject');
+        addLog('reject', b, JSON.stringify(text));
+      },
+    };
+    activeBindings = attachAll(form, opts);
+    for (const b of activeBindings) {
+      b.element.classList.toggle('ok', b.complete);
+    }
+  };
+
+  for (const input of form.querySelectorAll('input')) {
+    input.addEventListener('animationend', () => input.classList.remove('reject'));
+    input.addEventListener('blur', () => {
+      input.classList.toggle('invalid', !input.validity.valid && (input.value !== '' || input.validity.badInput));
     });
   }
+  form.addEventListener('reset', () => {
+    setTimeout(() => {
+      for (const el of form.querySelectorAll('input')) el.classList.remove('ok', 'invalid', 'reject');
+    }, 0);
+  });
+
+  // ---- One-click "type" / "paste" chips -------------------------------------
+  form.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.try-btn');
+    if (!btn) return;
+    ev.preventDefault();
+    const input = btn.closest('.field-row').querySelector('input');
+    input.focus();
+    input.value = '';
+    input.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'deleteContentBackward' }));
+    if (btn.dataset.paste !== undefined) {
+      const text = btn.dataset.paste;
+      input.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertFromPaste', data: text }));
+      input.value = text;
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }));
+      return;
+    }
+    const text = btn.dataset.try;
+    if (input.type === 'number') {
+      input.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: text }));
+      input.value = text;
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      return;
+    }
+    let i = 0;
+    const step = () => {
+      if (i >= text.length) return;
+      const ch = text[i++];
+      input.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: ch }));
+      input.value += ch;
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ch }));
+      setTimeout(step, 35);
+    };
+    step();
+  });
+
+  for (const id of ['opt-ghost', 'opt-advance', 'opt-animate', 'opt-prefix', 'opt-edit']) {
+    document.getElementById(id).addEventListener('change', () => {
+      attachDemo();
+      rebuildPlayground();
+    });
+  }
+
+  attachDemo();
+  rebuildPlayground();
 </script>
 </body>
 </html>
