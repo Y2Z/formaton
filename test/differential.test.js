@@ -108,7 +108,7 @@ for (const pattern of PATTERNS) {
       assert.equal(v.test(s), native.test(s), `test(${JSON.stringify(s)})`);
       if (v.isPrefix(s)) {
         // Soundness: a viable prefix really completes into a match.
-        const done = v.example({ value: s, raw: false });
+        const done = v.example({ value: s });
         assert.ok(done === null || done.startsWith(v.fix(s).value));
         assert.ok(done !== null && native.test(done), `completion of ${JSON.stringify(s)}: ${JSON.stringify(done)}`);
         const fixed = v.fix(s, { caseFix: false, insertForced: false });

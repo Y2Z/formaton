@@ -36,5 +36,16 @@
     "form",
     "automaton"
   ],
+  "homepage": "https://y2z.github.io/formaton/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Y2Z/formaton.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Y2Z/formaton/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "license": "0BSD"
 }
