@@ -46,11 +46,11 @@ export class Dfa {
   step(d: DState, cp: number): DState | null {
     const hit = d.byCp.get(cp);
     if (hit !== undefined) return hit;
-    const { states, liveN } = this.nfa;
+    const { states, liveN1 } = this.nfa;
     const targets: number[] = [];
     for (const s of d.states) {
       for (const { set, to } of states[s].chars) {
-        if (liveN[to] && set.has(cp)) targets.push(to);
+        if (liveN1[to] && set.has(cp)) targets.push(to);
       }
     }
     const next = targets.length ? this.make(targets, false) : null;
@@ -60,10 +60,10 @@ export class Dfa {
 
   transitions(d: DState): Transition[] {
     if (d.trans) return d.trans;
-    const { states, liveN } = this.nfa;
+    const { states, liveN1 } = this.nfa;
     const edges: Array<{ set: CharSet; to: number }> = [];
     for (const s of d.states) {
-      for (const e of states[s].chars) if (liveN[e.to]) edges.push(e);
+      for (const e of states[s].chars) if (liveN1[e.to]) edges.push(e);
     }
 
     // Split the alphabet into elementary intervals at every edge boundary.
@@ -111,7 +111,9 @@ export class Dfa {
 
   /** Epsilon closure of `seeds`, interned as a deterministic state. */
   private make(seeds: number[], atStart: boolean): DState | null {
-    const { states, accept, liveN, liveE } = this.nfa;
+    const { states, accept, liveN0, liveN1, liveE0, liveE1 } = this.nfa;
+    const liveN = atStart ? liveN0 : liveN1;
+    const liveE = atStart ? liveE0 : liveE1;
     const gen = ++this.gen;
     const { markN, markE } = this;
     const consuming: number[] = [];
@@ -137,7 +139,7 @@ export class Dfa {
       const s = stackN.pop()!;
       const st = states[s];
       if (s === accept) accepting = true;
-      if (st.chars.length) consuming.push(s);
+      if (st.chars.some((e) => liveN1[e.to])) consuming.push(s);
       for (const t of st.eps) pushN(t);
       if (atStart) for (const t of st.bol) pushN(t);
       for (const t of st.eol) pushE(t);

@@ -1,12 +1,20 @@
 /**
- * A pattern matching the decimal integers lo..hi (no leading zeros, no sign).
- * Used to give `<input type="number" min max>` a typing model: with max=12,
- * "2" is final but "1" may still become "10".."12".
+ * A pattern matching the decimal integers lo..hi (no leading zeros, optional
+ * leading `-` when `lo < 0`). Used to give `<input type="number" min max>` a
+ * typing model: with max=12, "2" is final but "1" may still become "10".."12".
  */
 export function integerRangePattern(lo: number, hi: number): string {
-  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || lo > hi) {
+  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo > hi) {
     throw new RangeError(`Invalid integer range ${lo}..${hi}`);
   }
+  if (lo >= 0) return nonNegativeRange(lo, hi);
+  if (hi < 0) return '-' + wrap(nonNegativeRange(-hi, -lo));
+  const neg = '-' + wrap(nonNegativeRange(1, -lo));
+  const pos = nonNegativeRange(0, hi);
+  return `${neg}|${pos}`;
+}
+
+function nonNegativeRange(lo: number, hi: number): string {
   const a = String(lo);
   const b = String(hi);
   const parts: string[] = [];
@@ -47,3 +55,4 @@ function sameLength(a: string, b: string): string {
 }
 
 const group = (p: string) => (p.includes('|') && !p.startsWith('(?:') ? `(?:${p})` : p);
+const wrap = (p: string) => (p.includes('|') ? `(?:${p})` : p);

@@ -21,8 +21,21 @@ export interface FixOptions {
   caseFix?: boolean;
   /** Insert forced characters (separators) the user skipped. Default true. */
   insertForced?: boolean;
+  /**
+   * Insert a unique non-alphanumeric separator (`:`, `.`, ` `, `-`, `/`, `,`)
+   * when an input character cannot match directly, e.g. `130pm` -> `1:30PM`,
+   * `256` -> `25.6`, `m11aa` -> `M1 1AA`. Default false.
+   */
+  insertSeparators?: boolean;
   /** Skip characters that cannot be placed instead of stopping. Default false. */
   drop?: boolean;
+  /**
+   * Skip non-alphanumeric delimiter characters (spaces, `-`, `.`, `/`, `:`,
+   * parentheses) that cannot be placed, while still stopping at misfitting
+   * letters or digits. Useful for pasting differently formatted values.
+   * Default false.
+   */
+  dropDelimiters?: boolean;
 }
 
 export interface FixResult {
@@ -101,7 +114,9 @@ function pickChar(set: CharSet, random?: () => number): number {
   return set.first()!;
 }
 
-const units = (cp: number) => (cp > 0xffff ? 2 : 1);
+/** Common punctuation separators eligible for smart delimiter insertion. */
+const SEPARATORS = CharSet.of(...Array.from(' -./:,()', (c) => c.codePointAt(0)!));
+const isWordChar = (ch: string) => /[\p{L}\p{N}]/u.test(ch);
 
 /** Compiles an HTML `pattern` attribute value. */
 export function compile(pattern: string, options: CompileOptions = {}): Formaton {
@@ -300,7 +315,13 @@ export class Formaton {
    * input character; `forced()` gives that.
    */
   fix(value: string, options: FixOptions = {}): FixResult {
-    const { caseFix = true, insertForced = true, drop = false } = options;
+    const {
+      caseFix = true,
+      insertForced = true,
+      insertSeparators = false,
+      drop = false,
+      dropDelimiters = false,
+    } = options;
     const start = this.dfa.start;
     if (!start) return { value: '', ok: value === '', complete: false, rejected: value };
 
@@ -309,14 +330,18 @@ export class Formaton {
       /** Last move was an insertion: may not end here or drop next. */
       dangling: boolean;
       dropped: number;
-      /** Insertions plus case flips. */
+      /** Insertions plus case flips (optional separator insertion weighs 10). */
       cost: number;
+      /** Sum of input positions where optional separators were inserted (prefer later). */
+      sepPos: number;
       prev: Reading | null;
       emit: string;
-      /** Input character discarded by this move (with `drop`). */
+      /** Input character discarded by this move (with `drop` / `dropDelimiters`). */
       skipped?: string;
     }
-    const better = (a: Reading, b: Reading) => a.dropped < b.dropped || (a.dropped === b.dropped && a.cost < b.cost);
+    const better = (a: Reading, b: Reading) =>
+      a.dropped < b.dropped ||
+      (a.dropped === b.dropped && (a.cost < b.cost || (a.cost === b.cost && a.sepPos > b.sepPos)));
     const relax = (layer: Map<string, Reading>, r: Reading): boolean => {
       const key = r.d.id + (r.dangling ? '*' : '');
       const old = layer.get(key);
@@ -324,30 +349,50 @@ export class Formaton {
       layer.set(key, r);
       return true;
     };
-    const insertions = (layer: Map<string, Reading>) => {
+    const insertions = (layer: Map<string, Reading>, pos: number) => {
       const work = [...layer.values()];
       while (work.length) {
         const r = work.pop()!;
-        const only = this.dfa.allowed(r.d).single();
-        if (only === undefined) continue;
-        const next: Reading = {
-          d: this.dfa.step(r.d, only)!,
-          dangling: true,
-          dropped: r.dropped,
-          cost: r.cost + 1,
-          prev: r,
-          emit: String.fromCodePoint(only),
-        };
-        if (relax(layer, next)) work.push(next);
+        const allowed = this.dfa.allowed(r.d);
+        const only = allowed.single();
+        if (only !== undefined) {
+          if (!insertForced) continue;
+          const next: Reading = {
+            d: this.dfa.step(r.d, only)!,
+            dangling: true,
+            dropped: r.dropped,
+            cost: r.cost + 1,
+            sepPos: r.sepPos,
+            prev: r,
+            emit: String.fromCodePoint(only),
+          };
+          if (relax(layer, next)) work.push(next);
+          continue;
+        }
+        if (insertSeparators && !r.dangling) {
+          const sep = allowed.intersect(SEPARATORS).single();
+          if (sep !== undefined) {
+            const next: Reading = {
+              d: this.dfa.step(r.d, sep)!,
+              dangling: true,
+              dropped: r.dropped,
+              cost: r.cost + 10,
+              sepPos: r.sepPos + pos,
+              prev: r,
+              emit: String.fromCodePoint(sep),
+            };
+            if (relax(layer, next)) work.push(next);
+          }
+        }
       }
     };
 
     const cps = Array.from(value);
     let layer = new Map<string, Reading>();
-    relax(layer, { d: start, dangling: false, dropped: 0, cost: 0, prev: null, emit: '' });
+    relax(layer, { d: start, dangling: false, dropped: 0, cost: 0, sepPos: 0, prev: null, emit: '' });
     let consumed = 0;
     for (;;) {
-      if (insertForced && consumed < cps.length) insertions(layer);
+      if ((insertForced || insertSeparators) && consumed < cps.length) insertions(layer, consumed);
       if (consumed === cps.length) break;
       const ch = cps[consumed];
       const variants: Array<[string, number]> = [[ch, 0]];
@@ -357,13 +402,25 @@ export class Formaton {
         }
       }
       const next = new Map<string, Reading>();
+      const canDrop = drop || (dropDelimiters && !isWordChar(ch));
       for (const r of layer.values()) {
         for (const [c, w] of variants) {
           const d = this.dfa.step(r.d, c.codePointAt(0)!);
-          if (d) relax(next, { d, dangling: false, dropped: r.dropped, cost: r.cost + w, prev: r, emit: c });
+          if (d) {
+            relax(next, { d, dangling: false, dropped: r.dropped, cost: r.cost + w, sepPos: r.sepPos, prev: r, emit: c });
+          }
         }
-        if (drop && !r.dangling) {
-          relax(next, { d: r.d, dangling: false, dropped: r.dropped + 1, cost: r.cost, prev: r, emit: '', skipped: ch });
+        if (canDrop && !r.dangling) {
+          relax(next, {
+            d: r.d,
+            dangling: false,
+            dropped: r.dropped + 1,
+            cost: r.cost,
+            sepPos: r.sepPos,
+            prev: r,
+            emit: '',
+            skipped: ch,
+          });
         }
       }
       if (!next.size) break;
@@ -372,12 +429,18 @@ export class Formaton {
     }
 
     // Fewest dropped characters; then input that fits exactly as typed;
-    // then a complete match; then the fewest changes.
-    const rank = (r: Reading) => r.dropped * 4e6 + (r.cost === 0 ? 0 : 2e6) + (r.d.accept ? 0 : 1e6) + r.cost;
+    // then a complete match; then the fewest changes (preferring later separator breaks).
+    const betterFinal = (a: Reading, b: Reading): boolean => {
+      if (a.dropped !== b.dropped) return a.dropped < b.dropped;
+      if ((a.cost === 0) !== (b.cost === 0)) return a.cost === 0;
+      if (a.d.accept !== b.d.accept) return a.d.accept;
+      if (a.cost !== b.cost) return a.cost < b.cost;
+      return a.sepPos > b.sepPos;
+    };
     let best: Reading | null = null;
     for (const r of layer.values()) {
       if (r.dangling) continue;
-      if (!best || rank(r) < rank(best)) best = r;
+      if (!best || betterFinal(r, best)) best = r;
     }
     const parts: string[] = [];
     const skipped: string[] = [];
@@ -418,14 +481,133 @@ export class Formaton {
   /** Every character that can appear anywhere in a match. */
   alphabet(): CharSet {
     if (this.chars) return this.chars;
-    const { states, liveN } = this.nfa;
+    const { states, start, liveN0, liveN1 } = this.nfa;
     let acc = CharSet.EMPTY;
-    states.forEach((st, i) => {
-      if (!liveN[i]) return;
-      for (const { set, to } of st.chars) if (liveN[to]) acc = acc.union(set);
-    });
+    if (liveN0[start]) {
+      const seen0 = new Uint8Array(states.length);
+      const seen1 = new Uint8Array(states.length);
+      const stack0 = [start];
+      const stack1: number[] = [];
+      seen0[start] = 1;
+      while (stack0.length) {
+        const i = stack0.pop()!;
+        const st = states[i];
+        for (const t of st.eps) {
+          if (liveN0[t] && !seen0[t]) {
+            seen0[t] = 1;
+            stack0.push(t);
+          }
+        }
+        for (const t of st.bol) {
+          if (liveN0[t] && !seen0[t]) {
+            seen0[t] = 1;
+            stack0.push(t);
+          }
+        }
+        for (const { set, to } of st.chars) {
+          if (liveN1[to]) {
+            acc = acc.union(set);
+            if (!seen1[to]) {
+              seen1[to] = 1;
+              stack1.push(to);
+            }
+          }
+        }
+      }
+      while (stack1.length) {
+        const i = stack1.pop()!;
+        const st = states[i];
+        for (const t of st.eps) {
+          if (liveN1[t] && !seen1[t]) {
+            seen1[t] = 1;
+            stack1.push(t);
+          }
+        }
+        for (const { set, to } of st.chars) {
+          if (liveN1[to]) {
+            acc = acc.union(set);
+            if (!seen1[to]) {
+              seen1[to] = 1;
+              stack1.push(to);
+            }
+          }
+        }
+      }
+    }
     this.chars = acc;
     return acc;
+  }
+
+  /**
+   * Characters the user actually chooses (excluding forced positions),
+   * bounded by `limit` explored DFA states; falls back to `alphabet()` if the
+   * pattern is larger. Useful for inferring `inputmode` and `autocapitalize`.
+   */
+  choiceAlphabet(limit = 500): CharSet {
+    const start = this.dfa.start;
+    if (!start) return CharSet.EMPTY;
+    const seen = new Set<DState>([start]);
+    const queue: DState[] = [start];
+    let acc = CharSet.EMPTY;
+    for (let i = 0; i < queue.length; i++) {
+      const d = queue[i];
+      const allowed = this.dfa.allowed(d);
+      if (allowed.single() === undefined) acc = acc.union(allowed);
+      for (const { next } of this.dfa.transitions(d)) {
+        if (seen.has(next)) continue;
+        if (seen.size >= limit) return this.alphabet();
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+    return acc;
+  }
+
+  /**
+   * When every match has the same length and at least one position holds the
+   * same fixed character across all matches, returns a mask string with `char`
+   * at every variable position (e.g. "+1 (___) ___-____", "__/__/____").
+   * Returns null otherwise, avoiding misleading placeholders for varying shapes.
+   */
+  fixedMask(char = '_'): string | null {
+    const start = this.dfa.start;
+    if (!start) return null;
+    const min = this.minLength();
+    const max = this.maxLength();
+    if (min === null || min !== max || min === 0) return null;
+    let frontier: DState[] = [start];
+    let visited = 1;
+    let out = '';
+    let fixedCount = 0;
+    for (;;) {
+      let anyAccept = false;
+      let anyNonAccept = false;
+      let anyTrans = false;
+      for (const d of frontier) {
+        if (d.accept) anyAccept = true;
+        else anyNonAccept = true;
+        if (this.dfa.transitions(d).length > 0) anyTrans = true;
+      }
+      if (anyAccept && anyNonAccept) return null;
+      if (anyAccept) return anyTrans || fixedCount === 0 ? null : out;
+      if (!anyTrans) return null;
+      let union = CharSet.EMPTY;
+      const nextSet = new Set<DState>();
+      for (const d of frontier) {
+        union = union.union(this.dfa.allowed(d));
+        for (const t of this.dfa.transitions(d)) nextSet.add(t.next);
+      }
+      const only = union.single();
+      if (only !== undefined) {
+        out += String.fromCodePoint(only);
+        fixedCount++;
+      } else {
+        out += char;
+      }
+      visited += nextSet.size;
+      if (visited > MAX_EXPLORE_STATES) return null;
+      frontier = [...nextSet];
+    }
   }
 
   // ---- generation ------------------------------------------------------------
@@ -538,32 +720,44 @@ export class Formaton {
   // ---- lengths (UTF-16 code units, like `maxlength` and `value.length`) ------
 
   private nfaSucc(min: boolean): Succ {
-    const { states, liveN } = this.nfa;
+    const { states, liveN0, liveN1 } = this.nfa;
+    const n = states.length;
     return (v) => {
-      const st = states[v];
+      const atStart = v < n;
+      const st = states[atStart ? v : v - n];
       const out: Array<[number, number]> = [];
-      for (const t of st.eps) if (liveN[t]) out.push([t, 0]);
-      for (const t of st.bol) if (liveN[t]) out.push([t, 0]);
+      if (atStart) {
+        for (const t of st.eps) if (liveN0[t]) out.push([t, 0]);
+        for (const t of st.bol) if (liveN0[t]) out.push([t, 0]);
+      } else {
+        for (const t of st.eps) if (liveN1[t]) out.push([n + t, 0]);
+      }
       for (const { set, to } of st.chars) {
-        if (liveN[to]) out.push([to, min ? (set.hasBmp ? 1 : 2) : set.hasAstral ? 2 : 1]);
+        if (liveN1[to]) out.push([n + to, min ? (set.hasBmp ? 1 : 2) : set.hasAstral ? 2 : 1]);
       }
       return out;
     };
   }
 
-  private nfaFinal = (v: number): boolean =>
-    v === this.nfa.accept || this.nfa.states[v].eol.some((t) => this.nfa.liveE[t]);
+  private nfaFinal = (v: number): boolean => {
+    const { states, accept, liveE0, liveE1 } = this.nfa;
+    const n = states.length;
+    const atStart = v < n;
+    const u = atStart ? v : v - n;
+    const liveE = atStart ? liveE0 : liveE1;
+    return u === accept || states[u].eol.some((t) => liveE[t]);
+  };
 
   /** Length of the shortest match, or null if nothing matches. */
   minLength(): number | null {
-    const { states, start, liveN } = this.nfa;
-    return liveN[start] ? shortestPath(states.length, start, this.nfaSucc(true), this.nfaFinal) : null;
+    const { states, start, liveN0 } = this.nfa;
+    return liveN0[start] ? shortestPath(states.length * 2, start, this.nfaSucc(true), this.nfaFinal) : null;
   }
 
   /** Length of the longest match: Infinity if unbounded, null if nothing matches. */
   maxLength(): number | null {
-    const { states, start, liveN } = this.nfa;
-    return liveN[start] ? longestPath(states.length, start, this.nfaSucc(false), this.nfaFinal) : null;
+    const { states, start, liveN0 } = this.nfa;
+    return liveN0[start] ? longestPath(states.length * 2, start, this.nfaSucc(false), this.nfaFinal) : null;
   }
 
   /**

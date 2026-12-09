@@ -666,3 +666,170 @@ test('attributeOptions() and attachAll() with per-element options', async () => 
   assert.equal(result.o2, '');
   assert.equal(result.o3, '+1 ');
 });
+
+test('setting rawValue works on number, native, and none bindings without throwing', async () => {
+  const res = await page.evaluate(() => {
+    window.bindings.month.rawValue = '11';
+    window.bindings.date.rawValue = '2025-04-01';
+    window.bindings.plain.rawValue = 'hello';
+    return {
+      month: [document.getElementById('month').value, window.bindings.month.complete, window.bindings.month.filled],
+      date: [document.getElementById('date').value, window.bindings.date.complete, window.bindings.date.filled],
+      plain: [document.getElementById('plain').value, window.bindings.plain.rawValue],
+    };
+  });
+  assert.deepEqual(res.month, ['11', true, true]);
+  assert.deepEqual(res.date, ['2025-04-01', true, true]);
+  assert.deepEqual(res.plain, ['hello', 'hello']);
+});
+
+test('type=time recognizes morning times starting with 0 (00:00..09:59) as filled', async () => {
+  const res = await page.evaluate(async () => {
+    const { attach } = await import('/dist/index.js');
+    const el = document.createElement('input');
+    el.type = 'time';
+    document.body.append(el);
+    let filledVal = null;
+    const b = attach(el, { onFilled: (v) => (filledVal = v) });
+    el.value = '09:30';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    const out = { complete: b.complete, filled: b.filled, filledVal };
+    b.detach();
+    el.remove();
+    return out;
+  });
+  assert.deepEqual(res, { complete: true, filled: true, filledVal: '09:30' });
+});
+
+test('undo and redo restore previous values on formatted fields', async () => {
+  await page.focus('#ymd');
+  await type('20241231');
+  assert.equal(await value('ymd'), '2024-12-31');
+  await page.focus('#ymd');
+  await page.keyboard.press('Control+z');
+  assert.equal(await value('ymd'), '2024-12-3');
+  await page.keyboard.press('Control+Shift+Z');
+  assert.equal(await value('ymd'), '2024-12-31');
+});
+
+test('forgiving paste handles alternative delimiters and surrounding whitespace', async () => {
+  const res = await page.evaluate(async () => {
+    const { attach } = await import('/dist/index.js');
+    const mk = (pattern, extra = {}) => {
+      const el = document.createElement('input');
+      el.setAttribute('pattern', pattern);
+      document.body.append(el);
+      const rejects = [];
+      const b = attach(el, { animate: false, ...extra, onReject: (t) => rejects.push(t) });
+      const paste = (text) => {
+        el.focus();
+        el.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertFromPaste', data: text }));
+        el.value = el.value + text;
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }));
+      };
+      return { el, b, rejects, paste };
+    };
+    const phone = mk(String.raw`\+1 \([2-9]\d{2}\) \d{3}-\d{4}`);
+    phone.paste('212-555-1234');
+    const mac = mk(String.raw`[0-9A-F]{2}(:[0-9A-F]{2}){5}`);
+    mac.paste('00-1a-2b-3c-4d-5e');
+    const eth = mk(String.raw`0x[0-9a-fA-F]{40}`, { prefix: false });
+    eth.paste('  0xDE0B295669A9FD93D5F28D9EC85E40F4CB697BAE  ');
+    const out = {
+      phone: [phone.el.value, phone.rejects],
+      mac: [mac.el.value, mac.rejects],
+      eth: [eth.el.value, eth.rejects],
+    };
+    for (const x of [phone, mac, eth]) {
+      x.b.detach();
+      x.el.remove();
+    }
+    return out;
+  });
+  assert.deepEqual(res.phone, ['+1 (212) 555-1234', []]);
+  assert.deepEqual(res.mac, ['00:1A:2B:3C:4D:5E', []]);
+  assert.deepEqual(res.eth, ['0xDE0B295669A9FD93D5F28D9EC85E40F4CB697BAE', []]);
+});
+
+test('smart separators: 130pm and UK postcode m11aa without manual separator', async () => {
+  await page.focus('#t12');
+  await type('130pm');
+  assert.equal(await value('t12'), '1:30PM');
+  const uk = await page.evaluate(async () => {
+    const { attach } = await import('/dist/index.js');
+    const el = document.createElement('input');
+    el.setAttribute('pattern', String.raw`[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}`);
+    document.body.append(el);
+    const b = attach(el, { animate: false });
+    return { id: (el.id = 'uk-test'), ok: b.kind === 'text' };
+  });
+  assert.ok(uk.ok);
+  await page.focus('#uk-test');
+  await type('m11aa');
+  assert.equal(await value('uk-test'), 'M1 1AA');
+});
+
+test('readonly inputs are not mutated on focus, and form.reset() syncs binding state', async () => {
+  const res = await page.evaluate(async () => {
+    const { attach } = await import('/dist/index.js');
+    const form = document.createElement('form');
+    const ro = document.createElement('input');
+    ro.readOnly = true;
+    ro.setAttribute('pattern', String.raw`\+1 \d{10}`);
+    const f = document.createElement('input');
+    f.setAttribute('pattern', String.raw`\d{3}-\d{2}`);
+    form.append(ro, f);
+    document.body.append(form);
+    const bRo = attach(ro, { animate: false });
+    const bF = attach(f, { animate: false });
+    ro.focus();
+    const roVal = ro.value;
+    bF.rawValue = '12345';
+    const beforeReset = [f.value, bF.complete, bF.filled];
+    form.reset();
+    await new Promise((r) => setTimeout(r, 10));
+    const afterReset = [f.value, bF.complete, bF.filled];
+    bRo.detach();
+    bF.detach();
+    form.remove();
+    return { roVal, beforeReset, afterReset };
+  });
+  assert.equal(res.roVal, '');
+  assert.deepEqual(res.beforeReset, ['123-45', true, true]);
+  assert.deepEqual(res.afterReset, ['', false, false]);
+});
+
+test('backspace at the start of a prefix keeps caret after prefix', async () => {
+  await page.focus('#us');
+  assert.equal(await value('us'), '+1 (');
+  await page.keyboard.press('Backspace');
+  assert.equal(await value('us'), '+1 (');
+  assert.equal(await page.$eval('#us', (el) => el.selectionStart), 4);
+});
+
+test('ghostMask, inputmode inference, and observe() work and clean up', async () => {
+  const res = await page.evaluate(async () => {
+    const { observe } = await import('/dist/index.js');
+    const box = document.createElement('div');
+    document.body.append(box);
+    const handle = observe(box, { ghostMask: true, animate: false });
+    const el = document.createElement('input');
+    el.setAttribute('pattern', String.raw`DE\d{2} \d{4}`);
+    box.append(el);
+    await new Promise((r) => setTimeout(r, 20));
+    const attached = handle.bindings.size;
+    const inputmode = el.getAttribute('inputmode');
+    el.focus();
+    const ghostCount = document.querySelectorAll('[aria-hidden="true"]').length;
+    handle.disconnect();
+    const inputmodeAfter = el.getAttribute('inputmode');
+    const ghostAfter = document.querySelectorAll('[aria-hidden="true"]').length;
+    box.remove();
+    return { attached, inputmode, ghostCount, inputmodeAfter, ghostAfter };
+  });
+  assert.equal(res.attached, 1);
+  assert.equal(res.inputmode, 'numeric');
+  assert.ok(res.ghostCount >= 1);
+  assert.equal(res.inputmodeAfter, null);
+  assert.equal(res.ghostAfter, 0);
+});

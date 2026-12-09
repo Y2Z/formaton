@@ -198,15 +198,34 @@ class Parser {
       min = 0;
       max = 1;
     } else if (this.is('{')) {
-      const m = /^\{(\d+)(?:(,)(\d*))?\}/.exec(this.rest());
-      if (!m) this.fail("Lone quantifier bracket '{'");
-      min = Number(m[1]);
-      max = m[2] ? (m[3] ? Number(m[3]) : Infinity) : min;
+      const start = this.pos;
+      this.pos++;
+      let minStr = '';
+      while (!this.atEnd() && this.cps[this.pos] >= 0x30 && this.cps[this.pos] <= 0x39) {
+        minStr += String.fromCodePoint(this.cps[this.pos++]);
+      }
+      if (!minStr) {
+        this.pos = start;
+        this.fail("Lone quantifier bracket '{'");
+      }
+      let hasComma = false;
+      let maxStr = '';
+      if (this.eat(',')) {
+        hasComma = true;
+        while (!this.atEnd() && this.cps[this.pos] >= 0x30 && this.cps[this.pos] <= 0x39) {
+          maxStr += String.fromCodePoint(this.cps[this.pos++]);
+        }
+      }
+      if (!this.eat('}')) {
+        this.pos = start;
+        this.fail("Lone quantifier bracket '{'");
+      }
+      min = Number(minStr);
+      max = hasComma ? (maxStr ? Number(maxStr) : Infinity) : min;
       if (max < min) this.fail('Numbers out of order in {} quantifier');
       if (min > MAX_REPEAT || (max !== Infinity && max > MAX_REPEAT)) {
         this.unsupported(`Repetition count above ${MAX_REPEAT}`);
       }
-      this.pos += m[0].length;
     } else {
       return atom;
     }
@@ -334,11 +353,21 @@ class Parser {
   /** After `\u`: `{X...}` or `XXXX`, joining surrogate pairs. */
   private parseUnicodeEscape(): number {
     if (this.eat('{')) {
-      const m = /^([0-9a-fA-F]+)\}/.exec(this.rest(16));
-      if (!m) this.fail('Invalid \\u{} escape');
-      const value = parseInt(m[1], 16);
-      if (value > MAX_CODE_POINT) this.fail('\\u{} escape out of range');
-      this.pos += m[0].length;
+      let value = 0;
+      let digits = 0;
+      while (!this.atEnd() && !this.is('}')) {
+        const c = this.cps[this.pos];
+        let d = -1;
+        if (c >= 0x30 && c <= 0x39) d = c - 0x30;
+        else if (c >= 0x41 && c <= 0x46) d = c - 0x41 + 10;
+        else if (c >= 0x61 && c <= 0x66) d = c - 0x61 + 10;
+        else this.fail('Invalid \\u{} escape');
+        this.pos++;
+        digits++;
+        value = value * 16 + d;
+        if (value > MAX_CODE_POINT) this.fail('\\u{} escape out of range');
+      }
+      if (!digits || !this.eat('}')) this.fail('Invalid \\u{} escape');
       return value;
     }
     const m = /^[0-9a-fA-F]{4}/.exec(this.rest(4));
@@ -429,8 +458,21 @@ class Parser {
   }
 
   private combine(a: ClassValue, b: ClassValue, op: 'intersection' | 'subtraction'): ClassValue {
-    if (a.strings.length || b.strings.length) this.unsupported(`Strings in class ${op}`);
-    return { set: op === 'intersection' ? a.set.intersect(b.set) : a.set.minus(b.set), strings: [] };
+    const set = op === 'intersection' ? a.set.intersect(b.set) : a.set.minus(b.set);
+    if (!a.strings.length && !b.strings.length) return { set, strings: [] };
+    const key = (s: number[]) => s.join(',');
+    const bKeys = new Set(b.strings.map(key));
+    const seen = new Set<string>();
+    const strings: number[][] = [];
+    for (const s of a.strings) {
+      const k = key(s);
+      if (seen.has(k)) continue;
+      if (op === 'intersection' ? bKeys.has(k) : !bKeys.has(k)) {
+        seen.add(k);
+        strings.push(s);
+      }
+    }
+    return { set, strings };
   }
 
   private parseClassOperandV(allowRange: boolean): ClassValue {

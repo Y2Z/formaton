@@ -93,6 +93,23 @@ Options:
   every value has that shape: fixed length, with fixed characters to show.
   For lengths that vary (card numbers of several brands, IP addresses) a mask
   would mislead, so none is set. `maskChar` changes the `_`.
+- `ghostMask` (default false): render the remaining mask as live ghost text right
+  after the typed value (e.g. `(212) ` followed by faded `___-____`), updating
+  dynamically as branches resolve.
+- `inputMode` (default true): infer `inputmode` (`numeric`, `decimal`, `tel`)
+  and `autocapitalize` from the pattern when the element does not already set
+  them.
+- `smartSeparators` (default true): insert a unique separator (`:`, `.`, ` `,
+  `-`, `/`) when a typed character cannot fit directly (`130pm` → `1:30PM`,
+  `256` → `25.6`, `m11aa` → `M1 1AA`).
+- `forgivingPaste` (default true): on paste or autofill, trim stray surrounding
+  whitespace and drop mismatched punctuation delimiters (`212-555-1234`,
+  `4111-1111-1111-1111`, `00-1a-2b-3c-4d-5e`, `"  0x...  "`).
+- `autoRetreat` (default false): pressing Backspace at the start of an empty
+  (or prefix-only) field moves focus to the previous field via `focusPrev()`.
+- `onChange(value, binding)`: fires whenever the committed value changes
+  (typing, paste, deletion, undo/redo, animation end, blur cleanup, form reset,
+  or `rawValue = ...`).
 - `maxLength` (default false): set `maxlength` from the pattern. It is off
   because formaton enforces the length itself, and at `maxlength` browsers
   swallow keystrokes (so `onReject` cannot fire) and truncate pastes before
@@ -101,9 +118,13 @@ Options:
 Every option can also be set per field in the HTML, with `data-formaton-*`
 attributes that win over the options passed in: `data-formaton-prefix="false"`,
 `data-formaton-animate="30"`, `data-formaton-auto-advance`,
-`data-formaton-edit-mode="shift"`, `data-formaton-placeholder="mask"`,
-`data-formaton-mask-char="#"`, `data-formaton-max-length`, `data-formaton-pattern`. Or
-pass `attachAll` a function that returns each element's options:
+`data-formaton-auto-retreat`, `data-formaton-ghost-mask`,
+`data-formaton-input-mode="false"`, `data-formaton-smart-separators="false"`,
+`data-formaton-forgiving-paste="false"`, `data-formaton-edit-mode="shift"`,
+`data-formaton-placeholder="mask"`, `data-formaton-mask-char="#"`,
+`data-formaton-max-length`, `data-formaton-pattern`. Or pass `attachAll` (or
+`observe(root, options)` for dynamic SPA forms) a function that returns each
+element's options:
 
 ```js
 attachAll(form, (el) => ({ autoAdvance: true, prefix: !el.matches('.pasted') }));
@@ -125,10 +146,16 @@ a read/write `rawValue` (`2125551234`), and `detach()`.
 
 Notes:
 
-- formaton sets `element.value` itself. That does not fire `input` events, and
-  in Chrome it clears the field's undo history. Frameworks that keep their
-  own copy of the value (React's controlled inputs) need to read it back in
-  `onFilled` or on `change`.
+- formaton maintains a built-in per-field undo/redo stack (`Cmd/Ctrl+Z`,
+  `Cmd+Shift+Z`/`Ctrl+Y`), handles `form.reset()`, and leaves `readonly` and
+  `disabled` fields untouched. When `animate` finishes writing characters
+  asynchronously, formaton dispatches an `input` event so frameworks and
+  listeners stay in sync; use `onChange` for a single callback covering every
+  change.
+- Note that `rawValue` / `unformat()` strips *every* single-choice character
+  (making it the exact inverse of `format()`), including forced digits or words
+  such as the `0` of `(19|20)` in a year. If you want the formatted value for
+  storage, read `field.element.value`.
 - IME composition is left alone until it ends, then handled as one insertion.
 - A rejected character changes nothing: the value, the caret and any
   selection stay as they were. Only characters that fit replace anything.
