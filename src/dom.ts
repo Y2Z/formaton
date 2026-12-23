@@ -588,6 +588,12 @@ export function attach(el: FieldElement, passed: AttachOptions = {}): Binding {
   let ghostEl: HTMLDivElement | null = null;
   let ghostTyped: HTMLSpanElement | null = null;
   let ghostRest: HTMLSpanElement | null = null;
+  const isInsideFixed = (): boolean => {
+    for (let p: Element | null = el; p; p = p.parentElement) {
+      if (getComputedStyle(p).position === 'fixed') return true;
+    }
+    return false;
+  };
   const updateGhost = () => {
     if (!ghostEl || !ghostTyped || !ghostRest) return;
     const val = el.value;
@@ -611,13 +617,43 @@ export function attach(el: FieldElement, passed: AttachOptions = {}): Binding {
       return;
     }
     const cs = getComputedStyle(el);
+    const fixed = isInsideFixed();
+    ghostEl.style.position = fixed ? 'fixed' : 'absolute';
     ghostEl.style.display = 'flex';
-    ghostEl.style.left = `${rect.left}px`;
-    ghostEl.style.top = `${rect.top}px`;
+    if (fixed) {
+      ghostEl.style.left = `${rect.left}px`;
+      ghostEl.style.top = `${rect.top}px`;
+    } else {
+      // Document/containing-block coordinates lock the overlay to the same GPU
+      // scroll layer as the input (avoiding iOS Safari visualViewport drift and
+      // momentum-scroll lag caused by position:fixed).
+      const cb = ghostEl.offsetParent;
+      let originLeft: number;
+      let originTop: number;
+      if (!cb || cb === document.documentElement || (cb === document.body && getComputedStyle(cb).position === 'static')) {
+        const docRect = document.documentElement.getBoundingClientRect();
+        originLeft = docRect.left;
+        originTop = docRect.top;
+      } else {
+        const cbRect = cb.getBoundingClientRect();
+        originLeft = cbRect.left + cb.clientLeft - cb.scrollLeft;
+        originTop = cbRect.top + cb.clientTop - cb.scrollTop;
+      }
+      ghostEl.style.left = `${rect.left - originLeft}px`;
+      ghostEl.style.top = `${rect.top - originTop}px`;
+    }
     ghostEl.style.width = `${rect.width}px`;
     ghostEl.style.height = `${rect.height}px`;
-    ghostEl.style.font = cs.font;
+    // Copy individual font properties: getComputedStyle().font is empty in Safari/Firefox.
+    ghostEl.style.fontFamily = cs.fontFamily;
+    ghostEl.style.fontSize = cs.fontSize;
+    ghostEl.style.fontWeight = cs.fontWeight;
+    ghostEl.style.fontStyle = cs.fontStyle;
+    ghostEl.style.fontVariant = cs.fontVariant;
     ghostEl.style.letterSpacing = cs.letterSpacing;
+    ghostEl.style.wordSpacing = cs.wordSpacing;
+    ghostEl.style.textIndent = cs.textIndent;
+    ghostEl.style.direction = cs.direction;
     ghostEl.style.paddingTop = cs.paddingTop;
     ghostEl.style.paddingRight = cs.paddingRight;
     ghostEl.style.paddingBottom = cs.paddingBottom;
@@ -626,7 +662,10 @@ export function attach(el: FieldElement, passed: AttachOptions = {}): Binding {
     ghostEl.style.borderRightWidth = cs.borderRightWidth;
     ghostEl.style.borderBottomWidth = cs.borderBottomWidth;
     ghostEl.style.borderLeftWidth = cs.borderLeftWidth;
+    ghostEl.style.borderRadius = cs.borderRadius;
     ghostEl.style.color = cs.color;
+    ghostEl.style.justifyContent =
+      cs.textAlign === 'center' ? 'center' : cs.textAlign === 'right' || cs.textAlign === 'end' ? 'flex-end' : 'flex-start';
     ghostEl.scrollLeft = el.scrollLeft;
     ghostTyped.textContent = val;
     ghostRest.textContent = m.slice(val.length);
@@ -636,26 +675,70 @@ export function attach(el: FieldElement, passed: AttachOptions = {}): Binding {
     ghostEl = document.createElement('div');
     ghostEl.setAttribute('aria-hidden', 'true');
     ghostEl.style.cssText =
-      'position:fixed;pointer-events:none;user-select:none;box-sizing:border-box;border-style:solid;border-color:transparent;background:transparent;white-space:pre;overflow:hidden;align-items:center;display:none;z-index:2147483647;';
+      'position:absolute;pointer-events:none;user-select:none;-webkit-user-select:none;box-sizing:border-box;border-style:solid;border-color:transparent;background:transparent;white-space:pre;overflow:hidden;align-items:center;display:none;z-index:1;';
     ghostTyped = document.createElement('span');
-    ghostTyped.style.visibility = 'hidden';
+    ghostTyped.style.cssText = 'visibility:hidden;white-space:pre;';
     ghostRest = document.createElement('span');
-    ghostRest.style.opacity = '0.38';
+    ghostRest.style.cssText = 'opacity:0.38;white-space:pre;';
     ghostEl.append(ghostTyped, ghostRest);
     const mount = el.getRootNode() instanceof ShadowRoot ? (el.getRootNode() as ShadowRoot) : document.body;
     mount?.appendChild(ghostEl);
-    const onScrollOrResize = () => updateGhost();
-    window.addEventListener('resize', onScrollOrResize, { passive: true });
-    document.addEventListener('scroll', onScrollOrResize, { passive: true, capture: true });
+    const onLayoutChange = () => updateGhost();
+    const onInnerScroll = (ev: Event) => {
+      if (ev.target instanceof Element && ev.target !== document.documentElement && ev.target !== document.body && ev.target.contains(el)) {
+        updateGhost();
+      }
+    };
+    window.addEventListener('resize', onLayoutChange, { passive: true });
+    window.visualViewport?.addEventListener('resize', onLayoutChange, { passive: true });
+    document.addEventListener('scroll', onInnerScroll, { passive: true, capture: true });
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver === 'function') {
-      ro = new ResizeObserver(onScrollOrResize);
+      ro = new ResizeObserver(onLayoutChange);
       ro.observe(el);
+      const container = el.form ?? document.body;
+      if (container && container !== el) ro.observe(container);
     }
+    // Track CSS animations on the input (e.g. error shake) frame-by-frame so
+    // the ghost mask moves in lockstep with translate/transform animations.
+    let animCount = 0;
+    let animRaf: number | null = null;
+    const stopTrackAnim = () => {
+      if (animRaf !== null) {
+        cancelAnimationFrame(animRaf);
+        animRaf = null;
+      }
+    };
+    const trackAnim = () => {
+      if (!ghostEl || animCount <= 0) {
+        animRaf = null;
+        return;
+      }
+      updateGhost();
+      animRaf = requestAnimationFrame(trackAnim);
+    };
+    const onAnimStart = () => {
+      animCount++;
+      if (animRaf === null && ghostEl && el.value !== '') {
+        animRaf = requestAnimationFrame(trackAnim);
+      }
+    };
+    const onAnimEnd = () => {
+      animCount = Math.max(0, animCount - 1);
+      if (animCount === 0) {
+        stopTrackAnim();
+        updateGhost();
+      }
+    };
+    listen('animationstart', onAnimStart);
+    listen('animationend', onAnimEnd);
+    listen('animationcancel', onAnimEnd);
     cleanup.push(() => {
+      stopTrackAnim();
       ro?.disconnect();
-      window.removeEventListener('resize', onScrollOrResize);
-      document.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onLayoutChange);
+      window.visualViewport?.removeEventListener('resize', onLayoutChange);
+      document.removeEventListener('scroll', onInnerScroll, true);
       ghostEl?.remove();
       ghostEl = null;
     });

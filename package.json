@@ -1,6 +1,6 @@
 {
   "name": "formaton",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Placeholders and typing assistance derived from the HTML pattern attribute",
   "type": "module",
   "exports": {

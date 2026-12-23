@@ -267,7 +267,19 @@
     color: var(--text);
     transition: border-color .12s, background-color .12s, box-shadow .12s;
   }
+  input[type="text"], input:not([type]), input[type="email"] {
+    -webkit-appearance: none;
+    appearance: none;
+  }
   input.mono-sm { font-size: 12.5px; }
+  /* Prevent iOS Safari focus auto-zoom on touch devices. */
+  @media (pointer: coarse) {
+    input[type="text"], input:not([type]), input[type="email"], input[type="number"],
+    input[type="date"], input[type="time"], input[type="month"], input[type="week"],
+    input.mono-sm {
+      font-size: 16px;
+    }
+  }
   input:focus-visible {
     outline: none;
     border-color: var(--accent);
